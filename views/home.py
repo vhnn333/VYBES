@@ -484,6 +484,7 @@ def show_home():
                 <div class="song-row">
                     <div class="song-art {warna}"></div>
                     <div>
+                    
                         <div class="song-name">{lagu['judul']}</div>
                         <div class="song-artist">{lagu['artis']}</div>
                     </div>
