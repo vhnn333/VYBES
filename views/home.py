@@ -1,30 +1,80 @@
 
 import streamlit as st
 import pandas as pd
+import html
+
 from database.connection import get_connection
-from recommendation import get_recommendations
+from recommendation import (
+    load_songs,
+    get_filter_options,
+    recommend_songs
+)
 
 
 # ==========================================
-# MENGAMBIL DATA LAGU DARI MYSQL
+# MENGAMBIL DATA LAGU
 # ==========================================
 
 def get_songs():
-    db = get_connection()
 
-    if db is None:
-        return pd.DataFrame()
+    db = None
 
     try:
-        return pd.read_sql(
-            "SELECT * FROM songs ORDER BY id",
-            db
-        )
+        db = get_connection()
+
+        if db is not None:
+            return pd.read_sql(
+                "SELECT * FROM songs ORDER BY id",
+                db
+            )
+
     except Exception as error:
-        st.error(f"Gagal mengambil data lagu: {error}")
-        return pd.DataFrame()
+        st.warning(f"Database tidak tersedia: {error}")
+
     finally:
-        db.close()
+        if db is not None:
+            db.close()
+
+    # Jika database kosong, gunakan CSV
+    try:
+        return load_songs()
+
+    except Exception as error:
+        st.error(f"Gagal membaca dataset: {error}")
+        return pd.DataFrame()
+
+
+# ==========================================
+# MENAMPILKAN KARTU LAGU
+# ==========================================
+
+def show_song_card(lagu, index=0, score=None):
+
+    judul = html.escape(str(lagu.get("judul", "Tanpa Judul")))
+    artis = html.escape(str(lagu.get("artis", "Unknown")))
+    genre = html.escape(str(lagu.get("genre", "Unknown")))
+
+    warna = "purple" if index % 2 == 0 else "blue"
+
+    st.markdown(
+        f"""
+        <div class="song-row">
+            <div class="song-art {warna}">
+                ♪
+            </div>
+            <div class="song-details">
+                <div class="song-name">{judul}</div>
+                <div class="song-artist">
+                    {artis} · {genre}
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    if score is not None:
+        st.caption(f"Skor kecocokan: {score:.2f}%")
 
 
 # ==========================================
@@ -33,31 +83,34 @@ def get_songs():
 
 def show_home():
 
-    user = st.session_state.user
-    nama = user["nama"] if user else "Pengguna"
+    user = st.session_state.get("user")
+    nama = user.get("nama", "Pengguna") if user else "Pengguna"
 
     semua_lagu = get_songs()
 
+    try:
+        filter_options = get_filter_options()
+    except Exception as error:
+        st.error(f"Gagal membaca filter: {error}")
+        return
+
     # ======================================
-    # CSS RESPONSIVE
+    # CSS DASHBOARD
     # ======================================
 
     st.markdown("""
     <style>
 
-    /* AREA UTAMA */
     .block-container {
-        max-width: 1450px !important;
-        width: 94% !important;
+        max-width: 1250px !important;
         padding-top: 2rem !important;
-        padding-bottom: 5rem !important;
+        padding-bottom: 4rem !important;
     }
 
-    /* HEADER */
     .home-brand {
-        font-size: 30px;
+        font-size: 32px;
         font-weight: 900;
-        letter-spacing: 2px;
+        letter-spacing: 4px;
         color: white;
         margin-bottom: 35px;
     }
@@ -65,141 +118,106 @@ def show_home():
     .greeting {
         color: #aaa0bd;
         font-size: 15px;
-        margin-bottom: 5px;
     }
 
     .main-heading {
         color: white;
-        font-size: clamp(27px, 3vw, 42px);
+        font-size: clamp(27px, 4vw, 42px);
         font-weight: 850;
         margin-bottom: 25px;
-        line-height: 1.2;
     }
 
-    /* SECTION */
     .section-title {
         color: white;
-        font-size: 22px;
+        font-size: 23px;
         font-weight: 800;
         margin-top: 35px;
-        margin-bottom: 17px;
+        margin-bottom: 18px;
     }
 
-    /* SEARCH */
-    div[data-testid="stTextInput"] input {
-        background: #1c192b;
-        color: white !important;
-        border: 1px solid #403354;
-        border-radius: 13px;
-        min-height: 52px;
-        font-size: 15px;
-    }
-
-    div[data-testid="stTextInput"] input::placeholder {
-        color: #898198;
-    }
-
-    /* MOOD BUTTON */
-    div.stButton > button {
-        border-radius: 13px;
-        min-height: 52px;
-        font-size: 15px;
-        font-weight: 700;
-        background: linear-gradient(
-            100deg,
-            #a77aff,
-            #773ee0
-        );
-        color: white;
-        border: none;
-    }
-
-    div.stButton > button:hover {
-        color: white;
-        border: 1px solid #d0b5ff;
-    }
-
-    /* MIX CARD */
     .mix-card {
         display: flex;
         align-items: center;
         gap: 22px;
         background: linear-gradient(
             110deg,
-            #2b1d48,
+            #39205d,
             #211a39
         );
-        border: 1px solid #493363;
+        border: 1px solid #60418a;
         border-radius: 20px;
-        padding: 22px;
-        margin-bottom: 15px;
+        padding: 25px;
+        margin-bottom: 20px;
     }
 
     .mix-art {
-        width: 115px;
-        height: 115px;
-        min-width: 115px;
-        border-radius: 16px;
+        width: 105px;
+        height: 105px;
+        min-width: 105px;
+        border-radius: 18px;
         background: linear-gradient(
             135deg,
-            #dda0ff,
+            #e1a0ff,
             #8950ef
         );
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #291344;
-        font-size: 58px;
-        font-weight: 900;
+        color: white;
+        font-size: 60px;
     }
 
     .mix-label {
-        color: #c6a5ff;
+        color: #d1adff;
         font-size: 12px;
         font-weight: 800;
-        letter-spacing: 1.5px;
+        letter-spacing: 2px;
     }
 
     .mix-name {
         color: white;
-        font-size: 23px;
+        font-size: 24px;
         font-weight: 800;
-        margin-top: 7px;
+        margin-top: 8px;
     }
 
     .mix-info {
-        color: #aaa0bd;
+        color: #b6a9c9;
         font-size: 13px;
         margin-top: 7px;
     }
 
-    /* SONG LIST */
     .song-row {
         display: flex;
         align-items: center;
         gap: 16px;
-        padding: 12px 5px;
-        border-bottom: 1px solid rgba(255,255,255,0.07);
+        padding: 13px 8px;
+        border-bottom: 1px solid rgba(255,255,255,0.08);
     }
 
     .song-art {
         width: 58px;
         height: 58px;
         min-width: 58px;
-        border-radius: 12px;
-        background: linear-gradient(
-            135deg,
-            #60d8ef,
-            #6572ed
-        );
+        border-radius: 13px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        color: white;
+        font-size: 30px;
     }
 
     .song-art.purple {
-        background: linear-gradient(
-            135deg,
-            #e1a0ff,
-            #8650ed
-        );
+        background: linear-gradient(135deg,#dba0ff,#7541d8);
+    }
+
+    .song-art.blue {
+        background: linear-gradient(135deg,#60d8ef,#6572ed);
+    }
+
+    .song-details {
+        flex: 1;
+        min-width: 0;
     }
 
     .song-name {
@@ -209,12 +227,11 @@ def show_home():
     }
 
     .song-artist {
-        color: #9991ad;
+        color: #aaa0bd;
         font-size: 13px;
-        margin-top: 4px;
+        margin-top: 5px;
     }
 
-    /* FOOTER */
     .home-footer {
         color: #8c83a5;
         text-align: center;
@@ -222,30 +239,33 @@ def show_home():
         margin-top: 55px;
     }
 
-    /* RESPONSIVE HP */
+    div[data-testid="stTextInput"] input,
+    div[data-testid="stSelectbox"] div[data-baseweb="select"] {
+        border-radius: 12px;
+    }
+
+    div.stButton > button {
+        border-radius: 12px;
+        min-height: 48px;
+        font-weight: 700;
+        background: linear-gradient(100deg,#a77aff,#773ee0);
+        color: white;
+        border: none;
+    }
+
+    div.stButton > button:hover {
+        color: white;
+        border: 1px solid #d0b5ff;
+    }
+
     @media screen and (max-width: 640px) {
 
-        .block-container {
-            width: 94% !important;
-            padding: 1rem 0.5rem 4rem !important;
-        }
-
         .home-brand {
-            font-size: 24px;
-            margin-bottom: 25px;
-        }
-
-        .greeting {
-            font-size: 13px;
+            font-size: 25px;
         }
 
         .main-heading {
             font-size: 26px;
-        }
-
-        .section-title {
-            font-size: 19px;
-            margin-top: 27px;
         }
 
         .mix-card {
@@ -254,18 +274,14 @@ def show_home():
         }
 
         .mix-art {
-            width: 85px;
-            height: 85px;
-            min-width: 85px;
-            font-size: 42px;
+            width: 75px;
+            height: 75px;
+            min-width: 75px;
+            font-size: 40px;
         }
 
         .mix-name {
             font-size: 17px;
-        }
-
-        .mix-info {
-            font-size: 11px;
         }
 
         .song-art {
@@ -274,24 +290,18 @@ def show_home():
             min-width: 48px;
         }
 
-        .song-name {
-            font-size: 14px;
-        }
-
-        .song-artist {
-            font-size: 11px;
-        }
     }
 
     </style>
     """, unsafe_allow_html=True)
+
 
     # ======================================
     # HEADER
     # ======================================
 
     st.markdown(
-        '<div class="home-brand">VYBES</div>',
+        '<div class="home-brand">VYBES ♪</div>',
         unsafe_allow_html=True
     )
 
@@ -301,17 +311,23 @@ def show_home():
     )
 
     st.markdown(
-        f'<div class="main-heading">Lagi ingin dengar apa, {nama}?</div>',
+        f'<div class="main-heading">Lagi ingin dengar apa, {html.escape(str(nama))}?</div>',
         unsafe_allow_html=True
     )
 
+
     # ======================================
-    # SEARCH
+    # SEARCH LAGU
     # ======================================
+
+    st.markdown(
+        '<div class="section-title">Cari musik favoritmu</div>',
+        unsafe_allow_html=True
+    )
 
     pencarian = st.text_input(
         "Cari lagu",
-        placeholder="Cari lagu, artis, atau suasana...",
+        placeholder="Cari judul lagu, artis, atau genre...",
         label_visibility="collapsed",
         key="home_search"
     )
@@ -320,16 +336,20 @@ def show_home():
 
         if not semua_lagu.empty:
 
-            hasil_cari = semua_lagu[
-                semua_lagu.apply(
-                    lambda row: pencarian.lower() in (
-                        str(row["judul"]) + " " +
-                        str(row["artis"]) + " " +
-                        str(row["genre"])
-                    ).lower(),
-                    axis=1
-                )
+            kolom_cari = [
+                kolom for kolom in ["judul", "artis", "genre"]
+                if kolom in semua_lagu.columns
             ]
+
+            mask = semua_lagu[kolom_cari].fillna("").astype(str).apply(
+                lambda kolom: kolom.str.contains(
+                    pencarian,
+                    case=False,
+                    regex=False
+                )
+            ).any(axis=1)
+
+            hasil_cari = semua_lagu[mask]
 
             st.markdown(
                 '<div class="section-title">Hasil Pencarian</div>',
@@ -338,92 +358,106 @@ def show_home():
 
             if not hasil_cari.empty:
 
-                for _, lagu in hasil_cari.iterrows():
-                    st.markdown(
-                        f"""
-                        <div class="song-row">
-                            <div class="song-art"></div>
-                            <div>
-                                <div class="song-name">{lagu['judul']}</div>
-                                <div class="song-artist">{lagu['artis']}</div>
-                            </div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True
-                    )
+                for i, (_, lagu) in enumerate(hasil_cari.iterrows()):
+                    show_song_card(lagu, i)
 
             else:
                 st.info("Lagu tidak ditemukan.")
 
+        else:
+            st.warning("Dataset lagu belum tersedia.")
+
+
     # ======================================
-    # MOOD
+    # MOOD DAN PREFERENSI
     # ======================================
 
     st.markdown(
-        '<div class="section-title">Pilih mood kamu</div>',
+        '<div class="section-title">Bagaimana perasaanmu hari ini?</div>',
         unsafe_allow_html=True
     )
 
-    if "selected_mood" not in st.session_state:
-        st.session_state.selected_mood = "Senang"
-
-    mood_options = [
-        ("Happy", "Senang"),
-        ("Chill", "Santai"),
-        ("Focus", "Semangat")
-    ]
-
-    mood_columns = st.columns(3)
-
-    for i, (label, value) in enumerate(mood_options):
-
-        with mood_columns[i]:
-
-            if st.button(
-                label,
-                key=f"mood_{value}",
-                use_container_width=True
-            ):
-                st.session_state.selected_mood = value
-
     st.caption(
-        f"Mood yang dipilih: {st.session_state.selected_mood}"
+        "Pilih preferensi musik agar VYBES dapat menemukan lagu yang cocok."
     )
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        mood = st.selectbox(
+            "Pilih Mood",
+            ["Semua"] + filter_options["mood"],
+            index=(
+                ["Semua"] + filter_options["mood"]
+            ).index("Senang")
+            if "Senang" in filter_options["mood"] else 0
+        )
+
+        genre = st.selectbox(
+            "Pilih Genre",
+            ["Semua"] + filter_options["genre"]
+        )
+
+    with col2:
+
+        aktivitas = st.selectbox(
+            "Aktivitas",
+            ["Semua"] + filter_options["aktivitas"]
+        )
+
+        energi = st.selectbox(
+            "Tingkat Energi",
+            ["Semua"] + filter_options["energi"]
+        )
+
 
     # ======================================
     # VYBES MIX
     # ======================================
 
     st.markdown("""
-    <div class="section-title">Rekomendasi untukmu</div>
-
     <div class="mix-card">
-        <div class="mix-art">●</div>
+        <div class="mix-art">♫</div>
         <div>
-            <div class="mix-label">VYBES MIX</div>
+            <div class="mix-label">VYBES PERSONAL MIX</div>
             <div class="mix-name">Your daily soundtrack</div>
             <div class="mix-info">
-                Personal music recommendation
+                Musik yang cocok dengan mood dan aktivitasmu.
             </div>
         </div>
     </div>
     """, unsafe_allow_html=True)
 
+
+    # ======================================
+    # TOMBOL REKOMENDASI
+    # ======================================
+
     if st.button(
-        "Temukan rekomendasi lagu",
+        "♫ Temukan Rekomendasi Lagu",
         use_container_width=True
     ):
 
-        mood = st.session_state.selected_mood
+        with st.spinner("VYBES sedang mencari lagu untukmu..."):
 
-        aktivitas = (
-            "Belajar" if mood == "Semangat"
-            else "Santai"
-        )
+            hasil = recommend_songs(
+                mood=None if mood == "Semua" else mood,
+                aktivitas=None if aktivitas == "Semua" else aktivitas,
+                genre=None if genre == "Semua" else genre,
+                energi=None if energi == "Semua" else energi,
+                top_n=10
+            )
 
-        hasil = get_recommendations(mood, aktivitas)
+            st.session_state.home_recommendations = hasil
 
-        st.session_state.home_recommendations = hasil
+            st.session_state.recommendation_preferences = {
+                "mood": mood,
+                "aktivitas": aktivitas,
+                "genre": genre,
+                "energi": energi
+            }
+
 
     # ======================================
     # HASIL REKOMENDASI
@@ -433,68 +467,62 @@ def show_home():
 
         hasil = st.session_state.home_recommendations
 
+        st.markdown(
+            '<div class="section-title">Lagu yang cocok untukmu ♫</div>',
+            unsafe_allow_html=True
+        )
+
         if not hasil.empty:
 
-            st.markdown(
-                '<div class="section-title">Lagu untukmu</div>',
-                unsafe_allow_html=True
+            st.success(
+                f"Ditemukan {len(hasil)} rekomendasi lagu untukmu!"
             )
 
-            for _, lagu in hasil.head(5).iterrows():
+            for i, (_, lagu) in enumerate(hasil.iterrows()):
 
-                st.markdown(
-                    f"""
-                    <div class="song-row">
-                        <div class="song-art purple"></div>
-                        <div>
-                            <div class="song-name">{lagu['judul']}</div>
-                            <div class="song-artist">{lagu['artis']} · {lagu['genre']}</div>
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True
+                score = (
+                    lagu["skor_rekomendasi"]
+                    if "skor_rekomendasi" in lagu.index
+                    else None
                 )
 
-                st.caption(
-                    f"Skor kecocokan: {lagu['skor_kecocokan']}%"
+                show_song_card(
+                    lagu,
+                    i,
+                    score
                 )
 
         else:
-            st.info("Belum ada lagu yang cocok.")
+            st.info(
+                "Belum ada lagu yang cocok. "
+                "Coba ubah pilihan mood atau aktivitas."
+            )
+
 
     # ======================================
     # KOLEKSI LAGU
     # ======================================
 
     st.markdown(
-        '<div class="section-title">Koleksi lagu</div>',
+        '<div class="section-title">Koleksi Musik VYBES</div>',
         unsafe_allow_html=True
     )
 
     if not semua_lagu.empty:
 
+        st.caption(
+            f"Menampilkan koleksi dari {len(semua_lagu)} lagu."
+        )
+
         for i, (_, lagu) in enumerate(
-            semua_lagu.head(8).iterrows()
+            semua_lagu.head(10).iterrows()
         ):
 
-            warna = "purple" if i % 2 else ""
-
-            st.markdown(
-                f"""
-                <div class="song-row">
-                    <div class="song-art {warna}"></div>
-                    <div>
-                    
-                        <div class="song-name">{lagu['judul']}</div>
-                        <div class="song-artist">{lagu['artis']}</div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
+            show_song_card(lagu, i)
 
     else:
         st.info("Belum ada koleksi lagu.")
+
 
     # ======================================
     # FOOTER
@@ -503,5 +531,7 @@ def show_home():
     st.markdown("""
     <div class="home-footer">
         VYBES MUSIC · YOUR MOOD, YOUR MUSIC
+        <br><br>
+        Discover music that matches your vibes.
     </div>
     """, unsafe_allow_html=True)
